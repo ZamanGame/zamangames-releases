@@ -1,7 +1,7 @@
 name: Emulator smoke (published APK)
 
 # Runs on a published release APK, in this public repo, so it costs no private-repo minutes.
-# The APK ships arm64-v8a only, so the emulator runs on an arm64 host (macOS arm64 = hardware accelerated).
+# The APK ships arm64-v8a only, so the emulator runs on an arm64 Linux host (manual SDK setup).
 on:
   release:
     types: [published]
@@ -16,8 +16,10 @@ permissions:
 
 jobs:
   smoke:
-    runs-on: macos-14
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
+    env:
+      ANDROID_HOME: ${{ github.workspace }}/android-sdk
     steps:
       - uses: actions/checkout@v4
 
@@ -31,15 +33,50 @@ jobs:
           gh release download "$TAG" --pattern '*.apk' --dir apk --repo "$GITHUB_REPOSITORY"
           ls -l apk
 
-      - name: Emulator smoke
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 33
-          target: google_apis
-          arch: arm64-v8a
-          disable-animations: true
-          emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: bash scripts/smoke.sh "$(ls apk/*.apk | head -1)"
+      - name: Environment
+        run: |
+          uname -m; nproc; free -g | head -2
+          ls -l /dev/kvm && echo "KVM present" || echo "NO /dev/kvm"
+          java -version 2>&1 | head -2
+
+      - name: Install SDK, emulator and the arm64 system image
+        run: |
+          set -e
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -sSL -o /tmp/clt.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q /tmp/clt.zip -d "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platform-tools" "emulator" "system-images;android-33;google_apis;arm64-v8a" >/dev/null
+          echo no | avdmanager create avd -n zg -k "system-images;android-33;google_apis;arm64-v8a" -d pixel_5 --force
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+
+      - name: Boot emulator and run the smoke
+        run: |
+          set -uo pipefail
+          ACCEL=off
+          [ -e /dev/kvm ] && ACCEL=on
+          echo "accel=$ACCEL"
+          if [ "$ACCEL" = "off" ]; then export SMOKE_SLOW=1; fi
+          nohup "$ANDROID_HOME/emulator/emulator" -avd zg -no-window -no-snapshot -no-audio -no-boot-anim \
+            -gpu swiftshader_indirect -accel "$ACCEL" -memory 3072 -cores 2 > /tmp/emulator.log 2>&1 &
+          adb start-server
+          adb wait-for-device
+          for i in $(seq 1 240); do
+            [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
+            sleep 5
+          done
+          echo "boot_completed=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') after ~$((i*5))s"
+          adb shell settings put global window_animation_scale 0.0
+          adb shell settings put global transition_animation_scale 0.0
+          adb shell settings put global animator_duration_scale 0.0
+          bash scripts/smoke.sh "$(ls apk/*.apk | head -1)"
+
+      - name: Emulator log tail
+        if: always()
+        run: tail -40 /tmp/emulator.log || true
 
       - uses: actions/upload-artifact@v4
         if: always()
