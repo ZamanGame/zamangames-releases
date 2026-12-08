@@ -39,7 +39,21 @@ jobs:
           ls -l /dev/kvm && echo "KVM present" || echo "NO /dev/kvm"
           java -version 2>&1 | head -2
 
+      - name: Can this runner test the APK?
+        id: can
+        run: |
+          # An arm64 Android emulator needs KVM. Without it the CPU is software-emulated,
+          # so stalls and ANRs say nothing about the app. Free arm64 runners have no /dev/kvm.
+          if [ -e /dev/kvm ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "hardware acceleration available"
+          else
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "SKIPPED: no /dev/kvm on this runner, an emulated CPU cannot judge app performance"
+          fi
+
       - name: Install SDK, emulator and the arm64 system image
+        if: steps.can.outputs.skip == 'false'
         run: |
           set -e
           mkdir -p "$ANDROID_HOME/cmdline-tools"
@@ -54,6 +68,7 @@ jobs:
           echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
 
       - name: Boot emulator and run the smoke
+        if: steps.can.outputs.skip == 'false'
         run: |
           set -uo pipefail
           ACCEL=off
