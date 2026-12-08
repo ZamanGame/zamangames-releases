@@ -1,7 +1,7 @@
 name: Emulator smoke (published APK)
 
 # Runs on a published release APK, in this public repo, so it costs no private-repo minutes.
-# The APK ships arm64-v8a only, so the emulator runs on an arm64 host.
+# The APK ships arm64-v8a only, so the emulator runs on an arm64 host (macOS arm64 = hardware accelerated).
 on:
   release:
     types: [published]
@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   smoke:
-    runs-on: ubuntu-24.04-arm
+    runs-on: macos-14
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -30,12 +30,6 @@ jobs:
           echo "tag=$TAG"
           gh release download "$TAG" --pattern '*.apk' --dir apk --repo "$GITHUB_REPOSITORY"
           ls -l apk
-
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules || true
-          sudo udevadm trigger --name-match=kvm || true
 
       - name: Emulator smoke
         uses: reactivecircus/android-emulator-runner@v2
