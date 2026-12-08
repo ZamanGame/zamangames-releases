@@ -1,7 +1,10 @@
 name: Emulator smoke (published APK)
 
 # Runs on a published release APK, in this public repo, so it costs no private-repo minutes.
+# The APK ships arm64-v8a only, so the emulator runs on an arm64 host.
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -13,34 +16,35 @@ permissions:
 
 jobs:
   smoke:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
       - name: Download the published APK
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           mkdir -p apk
+          echo "tag=$TAG"
           gh release download "$TAG" --pattern '*.apk' --dir apk --repo "$GITHUB_REPOSITORY"
           ls -l apk
 
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+          sudo udevadm control --reload-rules || true
+          sudo udevadm trigger --name-match=kvm || true
 
       - name: Emulator smoke
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 33
           target: google_apis
-          arch: x86_64
+          arch: arm64-v8a
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: bash scripts/smoke.sh "$(ls apk/*.apk | head -1)"
 
       - uses: actions/upload-artifact@v4
