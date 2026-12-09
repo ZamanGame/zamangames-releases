@@ -1,0 +1,35 @@
+name: Notify the site
+# Publishing a release here tells the site repo to rewrite its download values right away.
+# Without this the site's own scheduled job picks the release up on its next run, which
+# GitHub throttles to roughly once an hour (2026-12-09: 1.0.150 waited on that gap).
+# The dispatch needs a token with Actions: write on ZamanGame/zamangame.github.io, stored
+# as the repository secret SITE_DISPATCH_TOKEN. Without the secret this job only warns.
+on:
+  release:
+    types: [published]
+permissions: {}
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask the site to follow this release
+        env:
+          SITE_TOKEN: ${{ secrets.SITE_DISPATCH_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+          TARGET: ZamanGame/zamangame.github.io
+        run: |
+          if [ -z "$SITE_TOKEN" ]; then
+            echo "::warning::SITE_DISPATCH_TOKEN is not set, so the site will pick $TAG up on its next scheduled run (about an hour)."
+            exit 0
+          fi
+          body=$(jq -nc --arg tag "$TAG" '{event_type:"release-published",client_payload:{tag:$tag}}')
+          code=$(curl -sS -o /tmp/dispatch.out -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $SITE_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$TARGET/dispatches" -d "$body")
+          echo "dispatch for $TAG -> HTTP $code"
+          cat /tmp/dispatch.out 2>/dev/null || true
+          if [ "$code" != "204" ]; then
+            echo "::error::The site did not accept the dispatch (HTTP $code). Check that SITE_DISPATCH_TOKEN can write actions on $TARGET."
+            exit 1
+          fi
