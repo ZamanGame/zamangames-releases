@@ -2,8 +2,10 @@ name: Notify the site
 # Publishing a release here tells the site repo to rewrite its download values right away.
 # Without this the site's own scheduled job picks the release up on its next run, which
 # GitHub throttles to roughly once an hour (2026-12-09: 1.0.150 waited on that gap).
-# The dispatch needs a token with Actions: write on ZamanGame/zamangame.github.io, stored
-# as the repository secret SITE_DISPATCH_TOKEN. Without the secret this job only warns.
+# The Windows team also calls this dispatch from their own publish step with their own
+# token, which needs no stored secret anywhere. This job is the fallback for a publish that
+# skipped that call: it needs a token with Actions: write on the site repo in the secret
+# SITE_DISPATCH_TOKEN, and without the secret it exits quietly.
 on:
   release:
     types: [published]
@@ -19,7 +21,7 @@ jobs:
           TARGET: ZamanGame/zamangame.github.io
         run: |
           if [ -z "$SITE_TOKEN" ]; then
-            echo "::warning::SITE_DISPATCH_TOKEN is not set, so the site will pick $TAG up on its next scheduled run (about an hour)."
+            echo "SITE_DISPATCH_TOKEN is not set; nothing to send. The site picks $TAG up on its next scheduled run, or on the dispatch the publish step sends."
             exit 0
           fi
           body=$(jq -nc --arg tag "$TAG" '{event_type:"release-published",client_payload:{tag:$tag}}')
