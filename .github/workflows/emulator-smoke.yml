@@ -16,6 +16,9 @@ permissions:
 
 jobs:
   smoke:
+    # Only an Android release carries an APK (2026-12-11). Firing on every release made this job
+    # fail 75 times out of 81 at its first step, because a Windows release has no *.apk to download.
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'android-')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     env:
